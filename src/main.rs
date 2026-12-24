@@ -1,12 +1,14 @@
 mod logic;
+mod platform;
 mod renderer;
 mod save;
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
-use logic::{Controls, Game};
+use logic::{Controls, Game, Motion};
+
 impl Resource for Game {}
+
 fn main() {
     App::new()
-        .insert_resource(ClearColor(renderer::SKY))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Выхино • Следующий поезд".into(),
@@ -18,15 +20,13 @@ fn main() {
             ..default()
         }))
         .insert_resource(Game::new(save::load_time()))
-        .add_systems(Startup, renderer::setup)
-        .add_systems(
-            Update,
-            (update, renderer::camera, renderer::crowd, renderer::hud).chain(),
-        )
+        .add_plugins(renderer::install)
+        .add_systems(Update, update.before(renderer::Draw))
         .run();
 }
+
 fn update(
-    mut g: ResMut<Game>,
+    mut game: ResMut<Game>,
     key: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
@@ -48,14 +48,16 @@ fn update(
         reset: key.just_pressed(KeyR),
         awards: key.just_pressed(KeyH),
         phone: key.just_pressed(Tab) || key.just_pressed(KeyE),
-        zoom: mouse.pressed(MouseButton::Right) || key.pressed(KeyF),
-        movement: Vec2::new(axis(KeyD, KeyA), axis(KeyS, KeyW)),
-        look: Vec2::new(axis(ArrowLeft, ArrowRight), axis(ArrowUp, ArrowDown)),
-        drag,
+        motion: Motion {
+            zoom: mouse.pressed(MouseButton::Right) || key.pressed(KeyF),
+            movement: Vec2::new(axis(KeyD, KeyA), axis(KeyS, KeyW)),
+            look: Vec2::new(axis(ArrowLeft, ArrowRight), axis(ArrowUp, ArrowDown)),
+            drag,
+        },
     };
-    let previous = g.seconds();
-    g.tick(controls, time.delta_secs_f64());
-    if previous != g.seconds() {
-        save::save(g.elapsed);
+    let previous = game.seconds();
+    game.tick(controls, time.delta_secs_f64());
+    if previous != game.seconds() {
+        save::save(game.seconds());
     }
 }

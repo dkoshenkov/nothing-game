@@ -1,3 +1,4 @@
+use crate::logic::rnd;
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
@@ -76,12 +77,6 @@ impl Model {
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.c)
         .with_inserted_indices(Indices::U32(self.i))
     }
-}
-pub fn rnd(i: usize) -> f32 {
-    let mut n = (i as u32).wrapping_mul(2654435761);
-    n ^= n >> 16;
-    n = n.wrapping_mul(2246822519);
-    (n >> 8) as f32 / 16777216.
 }
 pub fn station() -> Mesh {
     let mut m = Model::default();

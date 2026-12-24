@@ -20,10 +20,20 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 cargo build --locked --release --target wasm32-unknown-unknown
 wasm-bindgen --target web --no-typescript --out-dir web target/wasm32-unknown-unknown/release/vyhino.wasm
-python3 -m http.server 8080 --directory web
+cargo run --example serve
 ```
 
-Откройте http://localhost:8080 в браузере с WebGL 2. Для публикации достаточно содержимого web на статическом хостинге. HTML и сгенерированный wasm-bindgen JavaScript только загружают модуль. Игровая логика и интерфейс написаны на Rust.
+Откройте http://127.0.0.1:8080/ в браузере с WebGL 2. Для публикации достаточно содержимого web на статическом хостинге. HTML и сгенерированный wasm-bindgen JavaScript только загружают модуль. Игровая логика и интерфейс написаны на Rust.
+
+## Устройство проекта
+
+- `src/main.rs` переводит ввод Bevy в `Controls`, вызывает `Game::tick` и передаёт состояние рендереру.
+- `src/logic/` рассчитывает движение, столкновения, прибытие пассажиров, таймер, реплики и достижения. Для математики используется `glam`. Логика не импортирует Bevy.
+- `src/renderer/` читает `Res<Game>` и обновляет сцену, камеру, анимации и интерфейс.
+- `src/save.rs` хранит время ожидания в файле или localStorage.
+- `examples/serve.rs` раздаёт собранную игру на 127.0.0.1:8080 средствами стандартной библиотеки Rust.
+
+Для проверки правил игры без открытия окна выполните `cargo test logic::`.
 
 ## Лицензия
 

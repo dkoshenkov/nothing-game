@@ -15,15 +15,17 @@ pub(super) struct Model {
 
 impl Model {
     // Четыре угла в порядке обхода. Диагональ 0—2 делит грань на два треугольника.
-    fn face(&mut self, corners: [Vec3; 4], rgb: u32, brightness: f32) {
+    pub(super) fn face(&mut self, corners: [Vec3; 4], rgb: u32, brightness: f32) {
+        self.lit_face(corners, rgb, [brightness; 4]);
+    }
+
+    pub(super) fn lit_face(&mut self, corners: [Vec3; 4], rgb: u32, light: [f32; 4]) {
         let first = self.positions.len() as u32;
         let [_, red, green, blue] = rgb.to_be_bytes();
-        let mut color = Color::srgb_u8(red, green, blue).to_linear().to_f32_array();
-        for channel in &mut color[..3] {
-            *channel *= brightness;
-        }
+        let base = Color::srgb_u8(red, green, blue).to_linear();
         self.positions.extend(corners.map(|point| point.to_array()));
-        self.colors.extend([color; 4]);
+        self.colors
+            .extend(light.map(|k| [base.red * k, base.green * k, base.blue * k, 1.]));
         self.indices
             .extend([0, 1, 2, 0, 2, 3].map(|index| first + index));
     }
@@ -67,7 +69,7 @@ impl Model {
     }
 
     /// Восьмигранная фигура. radii задаёт радиусы основания по X и Z.
-    /// При top_scale < 1 верх уже основания, например у шапки.
+    /// При top_scale < 1 верх уже основания, например у основания светильника.
     pub(super) fn column(
         &mut self,
         base: Vec3,

@@ -1,25 +1,38 @@
-mod camera;
 mod geometry;
 mod hud;
+pub use hud::Action;
 mod person;
-mod station;
+mod tunnel;
 
-use crate::logic::{Game, rnd, wave};
-use bevy::prelude::*;
+use crate::logic::{Descent, SLOPE, section_length};
+use bevy::{core_pipeline::tonemapping::Tonemapping, prelude::*};
+
+const HAZE: Color = Color::srgb(0.095, 0.154, 0.183);
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Draw;
 
 pub fn install(app: &mut App) {
-    app.insert_resource(ClearColor(camera::SKY))
-        .add_systems(Startup, (setup, camera::spawn, hud::spawn))
-        .add_systems(Update, (camera::update, crowd, hud::update).in_set(Draw));
+    app.insert_resource(ClearColor(HAZE))
+        .add_systems(Startup, (setup, hud::spawn))
+        .add_systems(
+            Update,
+            (animate, camera, person::ride, hud::update, hud::feedback).in_set(Draw),
+        );
+}
+
+#[derive(Component, Clone, Copy)]
+enum Section {
+    Tunnel,
+    Down,
+    Up,
 }
 
 #[derive(Component)]
-struct PassengerIndex(usize);
+struct Origin(f32);
+
 fn setup(
-    game: Res<Game>,
+    ride: Res<Descent>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -29,67 +42,65 @@ fn setup(
         cull_mode: None,
         ..default()
     });
+    // Повторяем одни и те же три сетки. Дальний стык скрыт за туманом.
+    for (layer, mesh) in [
+        (Section::Tunnel, tunnel::shell()),
+        (Section::Down, tunnel::stairs(false)),
+        (Section::Up, tunnel::stairs(true)),
+    ] {
+        let mesh = meshes.add(mesh);
+        for n in -11..=11 {
+            let origin = n as f32 * section_length() as f32;
+            commands.spawn((
+                layer,
+                Origin(origin),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(tunnel::uphill(origin)),
+            ));
+        }
+    }
+    person::spawn(&mut commands, &mut meshes, material, &ride);
     commands.spawn((
-        Mesh3d(meshes.add(station::station())),
-        MeshMaterial3d(material.clone()),
-    ));
-    let models: Vec<_> = (0..48)
-        .map(|i| meshes.add(person::person(i, i >= 32)))
-        .collect();
-
-    for (index, passenger) in game.passengers().iter().enumerate() {
-        let id = passenger.id;
-        let model = if passenger.pos.x < 0. || passenger.pos.z.abs() > 19. {
-            32 + id % 16
-        } else {
-            (rnd(id + 25) * 32.) as usize
-        };
-        commands.spawn((
-            Mesh3d(models[model].clone()),
-            MeshMaterial3d(material.clone()),
-            Transform::from_translation(passenger.pos)
-                .with_rotation(Quat::from_rotation_y(passenger.angle))
-                .with_scale(Vec3::new(0.94, 0.87 + rnd(id + 41) * 0.19, 0.94)),
-            PassengerIndex(index),
-            if !passenger.present(game.elapsed()) {
-                Visibility::Hidden
-            } else {
-                Visibility::Inherited
+        Camera3d::default(),
+        Tonemapping::None,
+        Projection::Perspective(PerspectiveProjection {
+            fov: 1.28,
+            near: 0.035,
+            far: 65.,
+            ..default()
+        }),
+        DistanceFog {
+            color: HAZE,
+            falloff: FogFalloff::Linear {
+                start: 2.4,
+                end: 49.,
             },
-        ));
+            ..default()
+        },
+        Transform::from_xyz(0., 1.62, 0.),
+    ));
+}
+
+fn animate(ride: Res<Descent>, mut sections: Query<(&Section, &Origin, &mut Transform)>) {
+    for (layer, origin, mut transform) in &mut sections {
+        let offset = match layer {
+            Section::Down => ride.step_offset(),
+            Section::Tunnel => ride.tunnel_offset(),
+            Section::Up => ride.returning_offset(),
+        };
+        transform.translation = tunnel::uphill(origin.0 + offset);
     }
 }
 
-fn crowd(
-    game: Res<Game>,
-    time: Res<Time<Real>>,
-    mut crowd_query: Query<(&PassengerIndex, &mut Transform, &mut Visibility)>,
-) {
-    let seconds = game.elapsed();
-    let clock = time.elapsed_secs();
-
-    for (id, mut transform, mut visibility) in &mut crowd_query {
-        let passenger = &game.passengers()[id.0];
-        if !passenger.present(seconds) {
-            if *visibility != Visibility::Hidden {
-                *visibility = Visibility::Hidden;
-            }
-            continue;
-        }
-        if *visibility == Visibility::Hidden {
-            *visibility = Visibility::Inherited
-        }
-        if passenger.pos.x < 0. || passenger.pos.z.abs() > 20. {
-            continue;
-        }
-        let phase = passenger.id as f32 * 7.31;
-        let surge = wave(seconds - passenger.pos.z * 0.067);
-
-        transform.translation = passenger.position(seconds);
-        transform.translation.x += 0.029 * (clock * 1.8 + phase).sin() - 0.15 * surge;
-        transform.translation.z = passenger.pos.z + 0.035 * (clock + phase).sin();
-        transform.rotation = Quat::from_rotation_y(
-            passenger.angle * (1. - surge) + 0.12 * (clock * 0.68 + phase).sin(),
-        );
-    }
+fn camera(ride: Res<Descent>, mut camera: Single<&mut Transform, With<Camera3d>>) {
+    let yaw = Quat::from_rotation_y(ride.look.x);
+    // При взгляде назад следим за подъёмом тоннеля, по бокам смотрим горизонтально.
+    let slope = SLOPE as f32 * ride.look.x.cos();
+    let pitch = Quat::from_rotation_x((ride.look.y - slope - 0.085).clamp(-1.5, 1.5));
+    camera.translation.x = ride.walk.x;
+    camera.translation.y = 1.62
+        + 0.022
+            * (ride.step_offset() * std::f32::consts::TAU * 12. / section_length() as f32).sin();
+    camera.rotation = yaw * pitch;
 }
